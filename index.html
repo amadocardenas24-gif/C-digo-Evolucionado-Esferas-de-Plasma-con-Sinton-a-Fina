@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Esferas de Plasma Keshe</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Courier New', monospace; color: #00FF00; }
+        #canvas { display: block; filter: drop-shadow(0 0 10px #00FF00); }
+        
+        #telemetria { 
+            position: absolute; top: 15px; left: 15px; width: 230px;
+            background: rgba(0, 25, 0, 0.9); border: 1px solid #00FF00;
+            padding: 15px; border-radius: 15px; pointer-events: none;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.2);
+        }
+        .dato { font-size: 26px; color: #FFD700; margin-bottom: 5px; font-weight: bold; }
+        .etiqueta { font-size: 10px; color: #00FFFF; text-transform: uppercase; letter-spacing: 1px; }
+        .uT-panel { color: #FF4500; border-bottom: 1px solid #300; padding-bottom: 10px; margin-bottom: 10px; }
+
+        .controles { position: absolute; bottom: 40px; width: 100%; text-align: center; }
+        button { 
+            padding: 15px 40px; background: #000; color: #00FF00; 
+            border: 2px solid #00FF00; border-radius: 50px; cursor: pointer;
+            font-weight: bold; text-transform: uppercase; transition: 0.3s;
+        }
+        button:hover { background: #00FF00; color: #000; }
+    </style>
+</head>
+<body>
+
+    <div id="telemetria">
+        <div class="uT-panel">
+            <div class="etiqueta">Magnetismo (Flux μT)</div>
+            <div id="val-uT" class="dato">0.00</div>
+        </div>
+        
+        <div class="etiqueta">Campo MAG (Oro)</div>
+        <div id="val-mag" class="dato">0.00</div>
+        
+        <div class="etiqueta">Campo GRAV (Cian)</div>
+        <div id="val-grav" class="dato">0.00</div>
+        
+        <div class="etiqueta">Plasma NANO (Violeta)</div>
+        <div id="val-plasma" class="dato">0.00</div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <div class="controles">
+        <button id="btn-start" onclick="iniciarSistema()">Iniciar Resonancia Esférica</button>
+    </div>
+
+    <script>
+        let aCtx, analista, dataArray;
+        let activo = false;
+        let fluxActual = 0;
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        function resize() { 
+            canvas.width = window.innerWidth; 
+            canvas.height = window.innerHeight; 
+        }
+        window.onresize = resize; 
+        resize();
+
+        async function iniciarSistema() {
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                await DeviceOrientationEvent.requestPermission();
+            }
+
+            aCtx = new (window.AudioContext || window.webkitAudioContext)();
+            document.getElementById('btn-start').style.display = 'none';
+            activo = true;
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } 
+                });
+
+                const fuente = aCtx.createMediaStreamSource(stream);
+                
+                // Usamos el filtro de tu referencia ganadora
+                const filtro = aCtx.createBiquadFilter();
+                filtro.type = "lowpass";
+                filtro.frequency.value = 100;
+                filtro.Q.value = 1.5;
+
+                const ganancia = aCtx.createGain();
+                ganancia.gain.value = 8.0;
+
+                analista = aCtx.createAnalyser();
+                analista.fftSize = 256;
+                dataArray = new Uint8Array(analista.frequencyBinCount);
+
+                fuente.connect(filtro);
+                filtro.connect(ganancia);
+                ganancia.connect(analista);
+                ganancia.connect(aCtx.destination);
+
+                window.addEventListener('deviceorientation', (e) => {
+                    fluxActual = Math.sqrt(e.alpha**2 + e.beta**2 + e.gamma**2);
+                    document.getElementById('val-uT').innerText = fluxActual.toFixed(2);
+                });
+
+                actualizarGrafica();
+            } catch (e) { alert("Usa auriculares."); }
+        }
+
+        function actualizarGrafica() {
+            if (!activo) return;
+            requestAnimationFrame(actualizarGrafica);
+            analista.getByteFrequencyData(dataArray);
+
+            let m = 0, g = 0, p = 0;
+            for(let i=0; i<dataArray.length; i++) {
+                if(i < 10) m += dataArray[i];
+                else if(i < 40) g += dataArray[i];
+                else p += dataArray[i];
+            }
+
+            let vMag = (m / 10).toFixed(2);
+            let vGrav = (g / 30).toFixed(2);
+            let vPlasma = (p / (dataArray.length - 40)).toFixed(2);
+
+            document.getElementById('val-mag').innerText = vMag;
+            document.getElementById('val-grav').innerText = vGrav;
+            document.getElementById('val-plasma').innerText = vPlasma;
+
+            dibujarVisual(vMag, vGrav, vPlasma, fluxActual);
+        }
+
+        function dibujarVisual(m, g, p, f) {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.15)'; // Estela de movimiento
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            const cx = canvas.width / 2;
+            const cy = canvas.height / 2;
+
+            // Esfera de Magnetismo Real (Reactiva a uT)
+            dibujarAnillo(cx, cy, 40 + (f * 0.8), "#FF4500", 4); 
+
+            // Esferas de Frecuencia (Audio Referencia)
+            dibujarAnillo(cx, cy, m * 1.8, "#FFD700", 2); // MAG
+            dibujarAnillo(cx, cy, g * 2.5, "#00FFFF", 2); // GRAV
+            dibujarAnillo(cx, cy, p * 3.5, "#FF00FF", 1); // PLASMA
+            
+            // Núcleo de Plasma
+            ctx.beginPath();
+            ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+            ctx.fillStyle = "#fff";
+            ctx.fill();
+        }
+
+        function dibujarAnillo(x, y, r, color, grosor) {
+            ctx.beginPath();
+            ctx.arc(x, y, Math.abs(r), 0, Math.PI * 2);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = grosor;
+            ctx.stroke();
+            // Efecto de brillo
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = color;
+        }
+    </script>
+</body>
+</html>
